@@ -19,7 +19,7 @@ GrantLock is a project-funding workspace designed to connect milestone evidence 
 - [x] Next.js + TypeScript application foundation
 - [x] Responsive dashboard shell and empty states
 - [x] Environment variable template
-- [ ] Freighter wallet connection
+- [x] Varial (formerly Freighter) wallet connection and Testnet detection
 - [ ] Supabase schema, authentication and private evidence storage
 - [ ] Trustless Work Testnet create/fund/release integration
 - [ ] Milestone evidence submission and review workflow
