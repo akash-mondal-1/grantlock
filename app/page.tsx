@@ -1,3 +1,4 @@
+import { WalletConnect } from "@/components/wallet-connect";
 import {
   Activity,
   ArrowDownLeft,
@@ -87,6 +88,7 @@ export default function Home() {
           <div className="breadcrumb">Workspace <span>/</span> <strong>Overview</strong></div>
           <div className="topbar-actions">
             <span className="testnet-pill"><span /> TESTNET MODE</span>
+            <WalletConnect />
             <button className="icon-button" aria-label="Notifications"><Bell size={18} /><i /></button>
             <div className="top-avatar">AM</div>
           </div>
