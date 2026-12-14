@@ -1,62 +1,117 @@
 # GrantLock
 
-**Transparent milestone funding for NGOs and community projects.**
+**Every milestone. Every rupee accountable.**
 
-GrantLock coordinates staged project funding through Trustless Work escrow on Stellar Testnet. Providers submit delivery evidence, an approver reviews it, and approved milestones can trigger escrow releases. Public pages will show verified payment references without exposing private evidence.
+GrantLock is a Stellar Testnet milestone-funding and accountability platform for NGOs and community projects. Built on **Trustless Work** non-custodial Soroban escrow, **Supabase** (PostgreSQL RLS + private evidence storage), and **Stellar Wallets Kit** (Albedo and Varial/Freighter), GrantLock connects staged escrow funding, private delivery proof, human milestone approval, and public on-chain verification into one coherent product.
 
-## Current status
+> **Track:** Build Your Bridge — Payments & Remittances  
+> **Network:** Stellar Testnet (`Test SDF Network ; September 2015`)
 
-This repository contains the initial Next.js application foundation, responsive dashboard shell, server-side integration health check, Supabase schema, and environment template. Escrow creation, wallet signing, evidence upload, approval, and on-chain release are the next implementation stages. The dashboard intentionally does not display fabricated project or transaction data.
+---
 
-## Stack
+## Problem & Solution
 
-- Next.js 15, React 19, TypeScript, Tailwind CSS
-- Supabase (Postgres + private Storage)
-- Stellar Testnet / Soroban
-- Trustless Work API
-- Stellar wallet connection (Albedo and Freighter support will be wired through Stellar Wallets Kit)
+### The Problem
+NGOs and community organisations receive project funding but struggle to prove how funds are spent without leaking sensitive beneficiary receipts or vendor documents. Traditional transfers do not bind disbursements to verified deliverables.
 
-## Run locally
+### The Solution
+1. **Milestone-based escrow:** NGOs configure projects and deploy a Trustless Work **Multi-Release** Soroban escrow contract on Stellar Testnet.
+2. **Private delivery evidence:** Service providers upload delivery files to a **private** Supabase Storage bucket; GrantLock computes a server-side **SHA-256** digest and keeps raw files private behind 120-second signed URLs.
+3. **Human review & role-enforced release:** Authorised NGO reviewers manually approve or reject milestones with reasons. Only the designated `releaseSigner` wallet can sign the on-chain release XDR.
+4. **Public accountability (`/transparency/[id]`):** Donors and communities inspect project budgets, approved milestone timelines, SHA-256 digests, live Trustless Work escrow state, and Horizon-verified Stellar Expert transaction links without seeing private evidence.
 
-1. Install Node.js 20+.
-2. Install dependencies:
+---
 
-   ```bash
-   npm install
-   ```
+## Architecture & Routes
 
-3. Copy the environment template:
+| Route | Purpose |
+| --- | --- |
+| `/` | Product landing page & lifecycle overview |
+| `/dashboard` | NGO workspace KPIs, active project escrows, recent audit activity |
+| `/projects` | Organisation project directory |
+| `/projects/new` | Multi-milestone project creator with Stellar role & sum validation |
+| `/projects/[id]` | Escrow deployment, trustline check, funding, evidence upload, on-chain actions |
+| `/projects/[id]/review` | Dedicated reviewer queue with short-lived signed URLs & approve/reject controls |
+| `/transparency/[id]` | Public donor transparency view (DB vs Trustless Work vs Horizon verification) |
+| `/activity` | Chronological audit events and Stellar Testnet transaction ledger |
+| `/settings` | Supabase Auth, organisation profile, and server readiness checks |
 
-   ```bash
-   cp .env.example .env.local
-   ```
+### Core Modules
+- `src/lib/trustless-work/` — Server-side REST client (`x-api-key` never enters browser bundles), Zod schemas, error mapper, and Multi-Release escrow orchestration.
+- `src/lib/stellar/horizon.ts` — Deterministic XDR hash computation (`@stellar/stellar-sdk`), Testnet Horizon / Soroban RPC transaction verification, and trustline checking.
+- `src/lib/supabase/` — SSR cookie client, browser client, and server-only admin helper for signed evidence URLs and public transparency projections.
+- `src/components/wallet/` — `@creit.tech/stellar-wallets-kit` v2.8.0 integration supporting **Albedo** and **Varial (formerly Freighter)** with Testnet enforcement.
 
-4. Fill in `.env.local`:
-   - `TRUSTLESS_WORK_API_KEY`: your Testnet API key. Keep it server-side; never use a `NEXT_PUBLIC_` prefix.
-   - `TRUSTLESS_WORK_BASE_URL=https://dev.api.trustlesswork.com`
-   - Supabase URL and anon key.
-   - Keep `SUPABASE_SERVICE_ROLE_KEY` server-only if used.
+---
 
-5. Start the app:
+## Local Setup
 
-   ```bash
-   npm run dev
-   ```
+### Prerequisites
+- Node.js 20+
+- A Supabase project
+- A Trustless Work **Testnet** API key from the Trustless Work BackOffice (using your Albedo Testnet wallet)
+- Albedo (web popup) or Varial / Freighter browser extension switched to **Stellar Testnet**
 
-Open http://localhost:3000.
+### 1. Install Dependencies
+```bash
+npm install
+```
 
-## Supabase setup
+### 2. Configure Environment Variables
+Copy `.env.example` to `.env.local`:
+```bash
+cp .env.example .env.local
+```
 
-Run [supabase/schema.sql](./supabase/schema.sql) in the Supabase SQL Editor. Create a **private** Storage bucket for milestone evidence before enabling uploads. Do not make evidence files publicly readable.
+Populate `.env.local`:
+```env
+# Trustless Work Testnet API key (strictly server-side; never prefix with NEXT_PUBLIC_)
+TRUSTLESS_WORK_API_KEY=your_testnet_api_key
+TRUSTLESS_WORK_BASE_URL=https://dev.api.trustlesswork.com
 
-## Security notes
+# Supabase project settings
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 
-- Never commit `.env.local`, API keys, wallet secret keys, or recovery phrases.
-- The Trustless Work API key must remain on the server.
-- Wallets sign transactions locally; the app must never request or store a user's secret key.
-- A payment is marked released only after the Stellar transaction is confirmed and its hash is verified.
-- Evidence content stays private; public transparency views expose only approved metadata, hashes, and verified transaction references.
+# App configuration
+NEXT_PUBLIC_APP_URL=http://localhost:3000
+STELLAR_NETWORK=testnet
+```
 
-## Network
+### 3. Supabase Database & Private Storage Setup
+Run [supabase/schema.sql](./supabase/schema.sql) (or [supabase/migrations/0001_grantlock_core.sql](./supabase/migrations/0001_grantlock_core.sql)) in your Supabase **SQL Editor**. This creates:
+- Tables: `organisations`, `organisation_members`, `projects`, `milestones`, `evidence`, `transaction_records`, `audit_events`
+- PostgreSQL Row Level Security (RLS) policies on all tables
+- Private Storage bucket `grantlock-evidence` (`public = false`) and Storage RLS policies
 
-The current build targets **Stellar Testnet** only. It is a prototype and does not handle real funds.
+### 4. Stellar Testnet Wallet & Trustline Preparation
+1. Fund your Testnet Stellar accounts with XLM via [Stellar Lab Friendbot](https://lab.stellar.org/account/fund).
+2. Add a `USDC` Testnet trustline (`GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`) and fund Testnet USDC via Circle's Testnet faucet before funding an escrow.
+3. Ensure your wallet is on **Stellar Testnet** (`Test SDF Network ; September 2015`).
+
+### 5. Run Locally
+```bash
+npm run dev
+```
+Open `http://localhost:3000`.
+
+### 6. Quality Checks
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+---
+
+## Documentation
+- [Integration Decisions](./docs/INTEGRATION-DECISIONS.md)
+- [Security Architecture](./docs/SECURITY.md)
+- [3-Minute Judge Demo Guide](./docs/DEMO-GUIDE.md)
+
+## Known Limitations
+- Targets **Stellar Testnet** only (`USDC` and `EURC` verified Testnet assets).
+- Real on-chain escrow deployment, funding, and release require live `TRUSTLESS_WORK_API_KEY`, Supabase credentials, funded Testnet wallets, and manual wallet approval via Albedo or Varial/Freighter.
+- Dispute resolution endpoints from Trustless Work are not yet wired into the UI in this MVP; review rejections keep funds locked in escrow until revised evidence is approved.
