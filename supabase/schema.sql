@@ -244,24 +244,29 @@ alter table public.transaction_records enable row level security;
 alter table public.audit_events enable row level security;
 
 -- Organisations policies
+drop policy if exists "Members read their organisations" on public.organisations;
 create policy "Members read their organisations"
   on public.organisations for select
   using (public.is_org_member(id) or created_by = auth.uid());
 
+drop policy if exists "Authenticated users create organisations" on public.organisations;
 create policy "Authenticated users create organisations"
   on public.organisations for insert
   with check (auth.uid() = created_by);
 
+drop policy if exists "Owners update their organisations" on public.organisations;
 create policy "Owners update their organisations"
   on public.organisations for update
   using (public.has_org_role(id, array['owner']::public.org_role[]))
   with check (public.has_org_role(id, array['owner']::public.org_role[]));
 
 -- Organisation members policies
+drop policy if exists "Members view fellow members" on public.organisation_members;
 create policy "Members view fellow members"
   on public.organisation_members for select
   using (public.is_org_member(organisation_id) or user_id = auth.uid());
 
+drop policy if exists "Owners manage organisation members" on public.organisation_members;
 create policy "Owners manage organisation members"
   on public.organisation_members for all
   using (
@@ -288,10 +293,12 @@ create policy "Owners manage organisation members"
   );
 
 -- Projects policies
+drop policy if exists "Org members read projects" on public.projects;
 create policy "Org members read projects"
   on public.projects for select
   using (public.is_org_member(organisation_id));
 
+drop policy if exists "Org owners create projects" on public.projects;
 create policy "Org owners create projects"
   on public.projects for insert
   with check (
@@ -299,12 +306,14 @@ create policy "Org owners create projects"
     and public.has_org_role(organisation_id, array['owner']::public.org_role[])
   );
 
+drop policy if exists "Org owners and reviewers update projects" on public.projects;
 create policy "Org owners and reviewers update projects"
   on public.projects for update
   using (public.has_org_role(organisation_id, array['owner', 'reviewer']::public.org_role[]))
   with check (public.has_org_role(organisation_id, array['owner', 'reviewer']::public.org_role[]));
 
 -- Milestones policies
+drop policy if exists "Org members read milestones" on public.milestones;
 create policy "Org members read milestones"
   on public.milestones for select
   using (exists (
@@ -312,6 +321,7 @@ create policy "Org members read milestones"
     where p.id = project_id and public.is_org_member(p.organisation_id)
   ));
 
+drop policy if exists "Org owners insert milestones" on public.milestones;
 create policy "Org owners insert milestones"
   on public.milestones for insert
   with check (exists (
@@ -319,6 +329,7 @@ create policy "Org owners insert milestones"
     where p.id = project_id and public.has_org_role(p.organisation_id, array['owner']::public.org_role[])
   ));
 
+drop policy if exists "Org owners, reviewers, providers update milestones" on public.milestones;
 create policy "Org owners, reviewers, providers update milestones"
   on public.milestones for update
   using (exists (
@@ -331,6 +342,7 @@ create policy "Org owners, reviewers, providers update milestones"
   ));
 
 -- Evidence policies (strictly private — never public)
+drop policy if exists "Org members read private evidence metadata" on public.evidence;
 create policy "Org members read private evidence metadata"
   on public.evidence for select
   using (exists (
@@ -338,6 +350,7 @@ create policy "Org members read private evidence metadata"
     where p.id = project_id and public.is_org_member(p.organisation_id)
   ));
 
+drop policy if exists "Org owners and providers upload evidence" on public.evidence;
 create policy "Org owners and providers upload evidence"
   on public.evidence for insert
   with check (
@@ -348,6 +361,7 @@ create policy "Org owners and providers upload evidence"
     )
   );
 
+drop policy if exists "Org owners and reviewers review evidence" on public.evidence;
 create policy "Org owners and reviewers review evidence"
   on public.evidence for update
   using (exists (
@@ -360,6 +374,7 @@ create policy "Org owners and reviewers review evidence"
   ));
 
 -- Transaction records policies (only server/authorised org members read; writes validated server-side)
+drop policy if exists "Org members read transaction records" on public.transaction_records;
 create policy "Org members read transaction records"
   on public.transaction_records for select
   using (exists (
@@ -367,6 +382,7 @@ create policy "Org members read transaction records"
     where p.id = project_id and public.is_org_member(p.organisation_id)
   ));
 
+drop policy if exists "Org members insert transaction records" on public.transaction_records;
 create policy "Org members insert transaction records"
   on public.transaction_records for insert
   with check (exists (
@@ -374,6 +390,7 @@ create policy "Org members insert transaction records"
     where p.id = project_id and public.has_org_role(p.organisation_id, array['owner', 'reviewer', 'provider']::public.org_role[])
   ));
 
+drop policy if exists "Org owners and reviewers update transaction verification" on public.transaction_records;
 create policy "Org owners and reviewers update transaction verification"
   on public.transaction_records for update
   using (exists (
@@ -382,6 +399,7 @@ create policy "Org owners and reviewers update transaction verification"
   ));
 
 -- Audit events policies
+drop policy if exists "Org members read audit events" on public.audit_events;
 create policy "Org members read audit events"
   on public.audit_events for select
   using (exists (
@@ -389,12 +407,26 @@ create policy "Org members read audit events"
     where p.id = project_id and public.is_org_member(p.organisation_id)
   ));
 
+drop policy if exists "Org members insert audit events" on public.audit_events;
 create policy "Org members insert audit events"
   on public.audit_events for insert
   with check (exists (
     select 1 from public.projects p
     where p.id = project_id and public.has_org_role(p.organisation_id, array['owner', 'reviewer', 'provider']::public.org_role[])
   ));
+
+-- Explicit PostgreSQL role privileges (RLS still enforces row-level access for authenticated users)
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on
+  public.organisations,
+  public.organisation_members,
+  public.projects,
+  public.milestones,
+  public.evidence,
+  public.transaction_records,
+  public.audit_events
+to authenticated, service_role;
+grant execute on function public.is_org_member(uuid), public.has_org_role(uuid, public.org_role[]) to authenticated, service_role;
 
 -- Private Storage Bucket for Evidence
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
