@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -19,6 +20,7 @@ export interface WalletContextValue {
   networkPassphrase: string | null;
   isTestnet: boolean;
   connecting: boolean;
+  activeAttemptProvider: WalletProviderId | null;
   modalOpen: boolean;
   error: string | null;
   openModal: () => void;
@@ -83,6 +85,9 @@ function normalizeWalletError(err: unknown, fallback: string): string {
   if (lower.includes("not installed") || lower.includes("not found")) {
     return "Wallet extension was not detected. Install Varial (Freighter) or use Albedo web signer.";
   }
+  if (lower.includes("popup") && lower.includes("block")) {
+    return "Browser blocked the Albedo popup window. Allow popups for this site and try again.";
+  }
   return msg || fallback;
 }
 
@@ -92,8 +97,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [networkName, setNetworkName] = useState<string | null>(null);
   const [networkPassphrase, setNetworkPassphrase] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [activeAttemptProvider, setActiveAttemptProvider] =
+    useState<WalletProviderId | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const connectInFlightRef = useRef(false);
 
   const isTestnet = useMemo(() => {
     if (!address) return true;
@@ -138,7 +146,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const connectProvider = useCallback(async (provider: WalletProviderId) => {
+    if (connectInFlightRef.current) {
+      return;
+    }
+    connectInFlightRef.current = true;
     setConnecting(true);
+    setActiveAttemptProvider(provider);
     setError(null);
 
     try {
@@ -167,7 +180,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       try {
         const net = await mod.getNetwork();
         if (net?.networkPassphrase) {
-          netName = net.network || (net.networkPassphrase === TESTNET_PASSPHRASE ? "TESTNET" : "OTHER");
+          netName =
+            net.network ||
+            (net.networkPassphrase === TESTNET_PASSPHRASE ? "TESTNET" : "OTHER");
           netPass = net.networkPassphrase;
         }
       } catch {
@@ -192,7 +207,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       setError(normalizeWalletError(err, "Could not connect Stellar wallet."));
     } finally {
+      connectInFlightRef.current = false;
       setConnecting(false);
+      setActiveAttemptProvider(null);
     }
   }, []);
 
@@ -279,13 +296,18 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     networkPassphrase,
     isTestnet,
     connecting,
+    activeAttemptProvider,
     modalOpen,
     error,
     openModal: () => {
       setError(null);
       setModalOpen(true);
     },
-    closeModal: () => setModalOpen(false),
+    closeModal: () => {
+      if (!connectInFlightRef.current) {
+        setModalOpen(false);
+      }
+    },
     clearError: () => setError(null),
     connectProvider,
     disconnect,

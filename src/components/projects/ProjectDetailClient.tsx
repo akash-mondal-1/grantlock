@@ -74,6 +74,7 @@ export function ProjectDetailClient({
 
   const [trustlineInfo, setTrustlineInfo] = useState<{
     checked: boolean;
+    targetLabel: string;
     accountExists: boolean;
     hasTrustline: boolean;
     xlmBalance: string;
@@ -95,15 +96,16 @@ export function ProjectDetailClient({
   const [uploadNotes, setUploadNotes] = useState("");
   const [uploading, setUploading] = useState(false);
 
-  async function handleCheckTrustline() {
-    if (!address) {
+  async function handleCheckTrustline(targetAddress?: string, targetLabel = "Connected wallet") {
+    const addr = targetAddress ?? address;
+    if (!addr) {
       openModal();
       return;
     }
     setCheckingTrustline(true);
     try {
       const res = await fetch(
-        `/api/stellar/trustline?address=${encodeURIComponent(address)}&asset=${encodeURIComponent(
+        `/api/stellar/trustline?address=${encodeURIComponent(addr)}&asset=${encodeURIComponent(
           project.asset_code
         )}`
       );
@@ -111,10 +113,11 @@ export function ProjectDetailClient({
       if (!res.ok || !json.ok) {
         throw new Error(json.error?.message || "Failed to check Stellar trustline.");
       }
-      setTrustlineInfo({ checked: true, ...json.data });
+      setTrustlineInfo({ checked: true, targetLabel, ...json.data });
     } catch (err) {
       setTrustlineInfo({
         checked: true,
+        targetLabel,
         accountExists: false,
         hasTrustline: false,
         xlmBalance: "0",
@@ -611,23 +614,35 @@ export function ProjectDetailClient({
 
         {/* Fund Escrow */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-ink">2. Fund Escrow Contract</h3>
               <p className="mt-1 text-xs text-muted">
-                Verify your {project.asset_code} trustline on Stellar Testnet, then deposit
-                escrow funds.
+                Verify {project.asset_code} trustlines on Stellar Testnet (required for both
+                receiver at deploy and funder at deposit).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCheckTrustline()}
-              disabled={checkingTrustline}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              {checkingTrustline && <LoaderCircle size={12} className="animate-spin" />}
-              Check trustline
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCheckTrustline(undefined, "Connected wallet")}
+                disabled={checkingTrustline}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {checkingTrustline && <LoaderCircle size={12} className="animate-spin" />}
+                Check my trustline
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCheckTrustline(project.provider_wallet, "Provider / receiver")
+                }
+                disabled={checkingTrustline}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Check provider
+              </button>
+            </div>
           </div>
 
           {trustlineInfo?.checked && (
@@ -639,13 +654,16 @@ export function ProjectDetailClient({
               }`}
             >
               {trustlineInfo.error ? (
-                <p>{trustlineInfo.error}</p>
+                <p>
+                  <strong>{trustlineInfo.targetLabel}:</strong> {trustlineInfo.error}
+                </p>
               ) : (
                 <div className="space-y-1">
                   <p className="font-semibold">
+                    {trustlineInfo.targetLabel}:{" "}
                     {trustlineInfo.hasTrustline
                       ? `${project.asset_code} trustline active`
-                      : `Missing ${project.asset_code} trustline on connected wallet`}
+                      : `Missing ${project.asset_code} trustline`}
                   </p>
                   <p>
                     XLM balance: {Number(trustlineInfo.xlmBalance).toFixed(2)} XLM ·{" "}
