@@ -1,4 +1,4 @@
-import { Networks, TransactionBuilder } from "@stellar/stellar-sdk";
+import { FeeBumpTransaction, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 
 export const STELLAR_TESTNET_PASSPHRASE = Networks.TESTNET;
 export const HORIZON_TESTNET_URL = "https://horizon-testnet.stellar.org";
@@ -23,6 +23,23 @@ export function computeTxHashFromXdr(
 ): string {
   const tx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
   return Buffer.from(tx.hash()).toString("hex");
+}
+
+export function extractTxSourceAccount(
+  signedXdr: string,
+  networkPassphrase = STELLAR_TESTNET_PASSPHRASE
+): { sourceAccount: string; hasSignatures: boolean } {
+  const tx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  if (tx instanceof FeeBumpTransaction) {
+    return {
+      sourceAccount: tx.innerTransaction.source,
+      hasSignatures: tx.signatures.length > 0 || tx.innerTransaction.signatures.length > 0,
+    };
+  }
+  return {
+    sourceAccount: tx.source,
+    hasSignatures: tx.signatures.length > 0,
+  };
 }
 
 export interface OnChainTxVerification {

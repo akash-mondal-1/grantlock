@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectDetailClient } from "@/components/projects/ProjectDetailClient";
 import { requireAuthenticatedContext } from "@/lib/security/auth-context";
+import { isUuid } from "@/lib/validation/schemas";
 import type {
   AuditEvent,
   EvidenceRecord,
@@ -19,6 +20,9 @@ export default async function ProjectDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  if (!isUuid(id)) {
+    notFound();
+  }
 
   let ctx;
   try {

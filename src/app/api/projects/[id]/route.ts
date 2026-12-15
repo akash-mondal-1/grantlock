@@ -5,6 +5,7 @@ import {
   assertOrgRole,
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
+import { uuidSchema } from "@/lib/validation/schemas";
 
 export const runtime = "nodejs";
 
@@ -19,7 +20,8 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await context.params;
+    const { id: rawId } = await context.params;
+    const id = uuidSchema.parse(rawId);
     const ctx = await requireAuthenticatedContext();
 
     const { data: project, error } = await ctx.supabase
@@ -75,7 +77,8 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await context.params;
+    const { id: rawId } = await context.params;
+    const id = uuidSchema.parse(rawId);
     const ctx = await requireAuthenticatedContext();
     assertOrgRole(ctx.membership, ["owner", "reviewer"], "updating project visibility");
 

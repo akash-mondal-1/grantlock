@@ -4,10 +4,14 @@ import {
   assertOrgRole,
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
-import { sanitizeFileName, sha256Hex } from "@/lib/security/crypto";
+import {
+  sanitizeFileName,
+  sha256Hex,
+  verifyEvidenceFileSignature,
+} from "@/lib/security/crypto";
 import { EVIDENCE_BUCKET } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { isValidStellarPublicKey } from "@/lib/validation/schemas";
+import { isValidStellarPublicKey, uuidSchema } from "@/lib/validation/schemas";
 
 export const runtime = "nodejs";
 
@@ -25,8 +29,10 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: projectId } = await context.params;
-    const evidenceId = req.nextUrl.searchParams.get("evidenceId")?.trim();
+    const { id: rawProjectId } = await context.params;
+    const projectId = uuidSchema.parse(rawProjectId);
+    const rawEvidenceId = req.nextUrl.searchParams.get("evidenceId")?.trim();
+    const evidenceId = rawEvidenceId ? uuidSchema.parse(rawEvidenceId) : null;
     const ctx = await requireAuthenticatedContext();
 
     // Verify project belongs to caller's organisation
@@ -62,6 +68,11 @@ export async function GET(
       return jsonError("NOT_FOUND", "Evidence record not found.", 404);
     }
 
+    const expectedPrefix = `${ctx.organisation.id}/${projectId}/`;
+    if (!item.object_path.startsWith(expectedPrefix)) {
+      return jsonError("FORBIDDEN", "Evidence object path outside organisation boundary.", 403);
+    }
+
     const storageClient = createSupabaseAdminClient() ?? ctx.supabase;
     const { data: signed, error: signErr } = await storageClient.storage
       .from(item.storage_bucket || EVIDENCE_BUCKET)
@@ -90,7 +101,8 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id: projectId } = await context.params;
+    const { id: rawProjectId } = await context.params;
+    const projectId = uuidSchema.parse(rawProjectId);
     const ctx = await requireAuthenticatedContext();
     assertOrgRole(ctx.membership, ["owner", "provider"], "uploading milestone evidence");
 
@@ -107,13 +119,14 @@ export async function POST(
 
     const formData = await req.formData();
     const file = formData.get("file");
-    const milestoneId = String(formData.get("milestoneId") ?? "").trim();
+    const rawMilestoneId = String(formData.get("milestoneId") ?? "").trim();
     const notes = String(formData.get("notes") ?? "").trim().slice(0, 1000);
     const uploaderWallet = String(formData.get("uploaderWallet") ?? "").trim();
 
-    if (!milestoneId) {
+    if (!rawMilestoneId) {
       return jsonError("VALIDATION_ERROR", "milestoneId is required.", 400);
     }
+    const milestoneId = uuidSchema.parse(rawMilestoneId);
 
     if (uploaderWallet && !isValidStellarPublicKey(uploaderWallet)) {
       return jsonError("VALIDATION_ERROR", "Invalid uploader Stellar wallet address.", 400);
@@ -159,6 +172,13 @@ export async function POST(
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
+    if (!verifyEvidenceFileSignature(buffer, file.type)) {
+      return jsonError(
+        "INVALID_FILE_SIGNATURE",
+        "Uploaded file contents do not match the declared file type.",
+        400
+      );
+    }
     const hash = sha256Hex(buffer);
     const safeName = sanitizeFileName(file.name);
     const objectPath = `${ctx.organisation.id}/${projectId}/${milestoneId}/${Date.now()}-${safeName}`;

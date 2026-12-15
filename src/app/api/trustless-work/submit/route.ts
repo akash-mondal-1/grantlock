@@ -5,9 +5,15 @@ import {
   assertOrgRole,
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
-import { explorerContractUrl, explorerTxUrl } from "@/lib/stellar/horizon";
+import {
+  computeTxHashFromXdr,
+  explorerContractUrl,
+  explorerTxUrl,
+  extractTxSourceAccount,
+} from "@/lib/stellar/horizon";
 import { submitSignedEscrowTransaction } from "@/lib/trustless-work/escrow-service";
 import {
+  isValidSorobanContractId,
   positiveAmountSchema,
   stellarPublicKeySchema,
 } from "@/lib/validation/schemas";
@@ -57,15 +63,33 @@ export async function POST(req: NextRequest) {
       return jsonError("NOT_FOUND", "Project not found.", 404);
     }
 
-    // Submit to Trustless Work & compute deterministic Stellar txHash + verify on-chain
-    const result = await submitSignedEscrowTransaction(body.signedXdr);
-    const { txHash, sendResponse, verification } = result;
+    // Parse and validate XDR before calling Trustless Work upstream
+    let preflightTxHash: string;
+    let txMeta: { sourceAccount: string; hasSignatures: boolean };
+    try {
+      preflightTxHash = computeTxHashFromXdr(body.signedXdr);
+      txMeta = extractTxSourceAccount(body.signedXdr);
+    } catch {
+      return jsonError(
+        "MALFORMED_XDR",
+        "Signed Stellar transaction XDR is malformed or invalid for Testnet.",
+        400
+      );
+    }
 
-    // Duplicate guard
+    if (!txMeta.hasSignatures) {
+      return jsonError(
+        "UNSIGNED_XDR",
+        "Transaction XDR must be signed by a Stellar wallet before submission.",
+        400
+      );
+    }
+
+    // Duplicate guard BEFORE upstream submission
     const { data: existingTx } = await ctx.supabase
       .from("transaction_records")
       .select("id")
-      .eq("tx_hash", txHash)
+      .eq("tx_hash", preflightTxHash)
       .maybeSingle();
 
     if (existingTx) {
@@ -76,17 +100,83 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const contractId = sendResponse.contractId || project.escrow_contract_id || null;
+    if (body.actionType === "deploy_escrow" && project.escrow_contract_id) {
+      return jsonError(
+        "ALREADY_DEPLOYED",
+        "Project already has a deployed escrow contract.",
+        409
+      );
+    }
+
+    if (body.actionType !== "deploy_escrow" && !project.escrow_contract_id) {
+      return jsonError(
+        "NOT_DEPLOYED",
+        "Escrow contract must be deployed before executing this action.",
+        400
+      );
+    }
+
+    let authoritativeAmount: number | null = body.amount ?? null;
     let milestoneIndex: number | null = null;
-    if (body.milestoneId) {
+
+    if (
+      body.actionType === "change_milestone_status" ||
+      body.actionType === "approve_milestone" ||
+      body.actionType === "release_milestone_funds"
+    ) {
+      if (!body.milestoneId) {
+        return jsonError("VALIDATION_ERROR", "milestoneId is required for milestone transactions.", 400);
+      }
+
+      const expectedRoleWallet =
+        body.actionType === "change_milestone_status"
+          ? project.provider_wallet
+          : body.actionType === "approve_milestone"
+            ? project.approver_wallet
+            : project.release_signer_wallet;
+
+      if (
+        body.signerWallet !== expectedRoleWallet ||
+        txMeta.sourceAccount !== expectedRoleWallet
+      ) {
+        return jsonError(
+          "ROLE_MISMATCH",
+          `Transaction signer must match the configured escrow role (${expectedRoleWallet}).`,
+          403
+        );
+      }
+
       const { data: ms } = await ctx.supabase
         .from("milestones")
-        .select("sequence")
+        .select("*")
         .eq("id", body.milestoneId)
         .eq("project_id", body.projectId)
         .single();
-      if (ms) milestoneIndex = Math.max(0, Number(ms.sequence) - 1);
+
+      if (!ms) {
+        return jsonError("NOT_FOUND", "Milestone not found for this project.", 404);
+      }
+
+      if (body.actionType === "release_milestone_funds") {
+        if (ms.status === "released") {
+          return jsonError("DUPLICATE_RELEASE", "Milestone funds have already been released.", 409);
+        }
+        if (ms.status !== "approved") {
+          return jsonError("NOT_ELIGIBLE", "Milestone must be approved before release.", 400);
+        }
+        authoritativeAmount = Number(ms.amount);
+      }
+
+      milestoneIndex = Math.max(0, Number(ms.sequence) - 1);
     }
+
+    // Submit to Trustless Work & independently verify on Stellar Testnet Horizon/Soroban
+    const result = await submitSignedEscrowTransaction(body.signedXdr);
+    const { txHash, sendResponse, verification } = result;
+
+    const rawContractId = sendResponse.contractId || project.escrow_contract_id || null;
+    const contractId =
+      rawContractId && isValidSorobanContractId(rawContractId) ? rawContractId : null;
 
     const verificationStatus = verification.verified
       ? "verified"
@@ -100,12 +190,12 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId ?? null,
         initiated_by: ctx.user.id,
-        signer_wallet: body.signerWallet,
+        signer_wallet: txMeta.sourceAccount,
         action_type: body.actionType,
         tx_hash: txHash,
         contract_id: contractId,
         milestone_index: milestoneIndex,
-        amount: body.amount ? body.amount.toFixed(7) : null,
+        amount: authoritativeAmount !== null ? authoritativeAmount.toFixed(7) : null,
         asset_code: project.asset_code,
         network: "testnet",
         verification_status: verificationStatus,
@@ -136,7 +226,7 @@ export async function POST(req: NextRequest) {
       await ctx.supabase.from("audit_events").insert({
         project_id: body.projectId,
         actor_id: ctx.user.id,
-        actor_wallet: body.signerWallet,
+        actor_wallet: txMeta.sourceAccount,
         event_type: verification.verified
           ? "escrow_deployed_verified"
           : "escrow_deployment_submitted",
@@ -150,7 +240,8 @@ export async function POST(req: NextRequest) {
       });
     } else if (body.actionType === "fund_escrow") {
       if (verification.verified) {
-        const nextFunded = Number(project.funded_amount || 0) + Number(body.amount || 0);
+        const nextFunded =
+          Number(project.funded_amount || 0) + Number(authoritativeAmount || 0);
         await ctx.supabase
           .from("projects")
           .update({
@@ -164,12 +255,12 @@ export async function POST(req: NextRequest) {
       await ctx.supabase.from("audit_events").insert({
         project_id: body.projectId,
         actor_id: ctx.user.id,
-        actor_wallet: body.signerWallet,
+        actor_wallet: txMeta.sourceAccount,
         event_type: verification.verified ? "funding_confirmed" : "funding_submitted",
         tx_hash: txHash,
         is_public: Boolean(project.is_public),
         details: {
-          amount: body.amount ?? null,
+          amount: authoritativeAmount ?? null,
           asset_code: project.asset_code,
           verified_on_chain: verification.verified,
         },
@@ -179,7 +270,7 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId,
         actor_id: ctx.user.id,
-        actor_wallet: body.signerWallet,
+        actor_wallet: txMeta.sourceAccount,
         event_type: "milestone_onchain_submitted",
         tx_hash: txHash,
         is_public: Boolean(project.is_public),
@@ -202,7 +293,7 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId,
         actor_id: ctx.user.id,
-        actor_wallet: body.signerWallet,
+        actor_wallet: txMeta.sourceAccount,
         event_type: verification.verified
           ? "milestone_onchain_approved"
           : "milestone_approval_submitted",
@@ -239,12 +330,12 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId,
         actor_id: ctx.user.id,
-        actor_wallet: body.signerWallet,
+        actor_wallet: txMeta.sourceAccount,
         event_type: verification.verified ? "release_confirmed" : "release_submitted",
         tx_hash: txHash,
         is_public: Boolean(project.is_public),
         details: {
-          amount: body.amount ?? null,
+          amount: authoritativeAmount ?? null,
           asset_code: project.asset_code,
           ledger: verification.ledger,
           verified_on_chain: verification.verified,

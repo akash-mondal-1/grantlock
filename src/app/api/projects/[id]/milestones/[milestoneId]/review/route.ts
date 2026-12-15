@@ -4,7 +4,7 @@ import {
   assertOrgRole,
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
-import { milestoneReviewSchema } from "@/lib/validation/schemas";
+import { milestoneReviewSchema, uuidSchema } from "@/lib/validation/schemas";
 
 export const runtime = "nodejs";
 
@@ -13,7 +13,9 @@ export async function POST(
   context: { params: Promise<{ id: string; milestoneId: string }> }
 ) {
   try {
-    const { id: projectId, milestoneId } = await context.params;
+    const { id: rawProjectId, milestoneId: rawMilestoneId } = await context.params;
+    const projectId = uuidSchema.parse(rawProjectId);
+    const milestoneId = uuidSchema.parse(rawMilestoneId);
     const ctx = await requireAuthenticatedContext();
     assertOrgRole(ctx.membership, ["owner", "reviewer"], "reviewing milestone evidence");
 

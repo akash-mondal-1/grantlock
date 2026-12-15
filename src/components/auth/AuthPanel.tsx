@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
   LoaderCircle,
@@ -31,6 +31,18 @@ export function AuthPanel({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const authError = params.get("authError");
+      if (authError) {
+        setError(authError);
+      }
+    } catch {
+      // Ignore query parse failures
+    }
+  }, []);
 
   if (!configured) {
     return (
@@ -78,10 +90,15 @@ export function AuthPanel({
         onAuthChanged?.();
         window.location.reload();
       } else {
+        const redirectBase =
+          (typeof window !== "undefined" ? window.location.origin : "") ||
+          process.env.NEXT_PUBLIC_APP_URL ||
+          "http://localhost:3000";
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
+            emailRedirectTo: `${redirectBase}/auth/callback?next=/dashboard`,
             data: {
               organisation_name: orgName.trim() || undefined,
             },

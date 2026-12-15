@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
 import { MilestoneReviewClient } from "@/components/projects/MilestoneReviewClient";
 import { requireAuthenticatedContext } from "@/lib/security/auth-context";
+import { isUuid } from "@/lib/validation/schemas";
 import type { EvidenceRecord, Milestone, Project } from "@/types/grantlock";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,9 @@ export default async function ProjectReviewPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  if (!isUuid(id)) {
+    notFound();
+  }
 
   let ctx;
   try {

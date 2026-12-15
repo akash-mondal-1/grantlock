@@ -3,6 +3,7 @@ import { verifyTransactionOnChain, type OnChainTxVerification } from "@/lib/stel
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { fetchEscrowStateFromTrustlessWork } from "@/lib/trustless-work/escrow-service";
+import { isUuid } from "@/lib/validation/schemas";
 import type { IndexedEscrowState } from "@/lib/trustless-work/types";
 import type {
   AuditEvent,
@@ -219,6 +220,20 @@ export interface PublicTransparencyView {
 export async function getPublicTransparencyProject(
   projectId: string
 ): Promise<PublicTransparencyView> {
+  if (!isUuid(projectId)) {
+    return {
+      found: false,
+      isPublic: false,
+      configured: true,
+      project: null,
+      organisationName: null,
+      milestones: [],
+      transactions: [],
+      publicEvents: [],
+      trustlessWorkState: { available: false, escrow: null },
+    };
+  }
+
   const admin = createSupabaseAdminClient();
   const server = await createSupabaseServerClient();
   const client = admin ?? server;

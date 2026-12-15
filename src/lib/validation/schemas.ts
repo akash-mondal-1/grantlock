@@ -31,6 +31,12 @@ export const SUPPORTED_TESTNET_ASSETS: Record<SupportedAsset["code"], SupportedA
   },
 };
 
+export const uuidSchema = z.string().uuid("Invalid identifier format.");
+
+export function isUuid(value: string): boolean {
+  return uuidSchema.safeParse(value).success;
+}
+
 export function isValidStellarPublicKey(value: string): boolean {
   if (!/^G[A-Z2-7]{55}$/.test(value)) return false;
   try {
