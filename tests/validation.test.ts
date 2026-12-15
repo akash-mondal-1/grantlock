@@ -131,7 +131,7 @@ describe("Milestone review & evidence crypto helpers", () => {
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
     expect(sha256Hex(Buffer.from("grantlock-evidence-sample"))).toBe(digest);
     expect(sanitizeFileName("../../secret report (final).pdf")).toBe(
-      ".._.._secret_report__final_.pdf"
+      "secret_report__final_.pdf"
     );
   });
 });
