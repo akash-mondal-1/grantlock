@@ -204,6 +204,61 @@ describe("ChangeTrust API route validation & duplicate prevention", () => {
     expect(mismatchRes.status).toBe(403);
     expect((await mismatchRes.json()).error.code).toBe("SIGNER_MISMATCH");
 
+    // 2b. Wrong operation type (Payment instead of ChangeTrust) rejected as INTENT_MISMATCH
+    const paymentAcc = new Account(kp.publicKey(), "100");
+    const wrongOpTx = new TransactionBuilder(paymentAcc, {
+      fee: "1000",
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(
+        Operation.payment({
+          destination: other.publicKey(),
+          asset: Asset.native(),
+          amount: "1",
+        })
+      )
+      .setTimeout(180)
+      .build();
+    wrongOpTx.sign(kp);
+    const wrongOpRes = await submitPost(
+      new NextRequest("http://localhost:3000/api/stellar/change-trust/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          signedXdr: wrongOpTx.toXDR(),
+          expectedAddress: kp.publicKey(),
+          assetCode: "USDC",
+        }),
+      })
+    );
+    expect(wrongOpRes.status).toBe(400);
+    expect((await wrongOpRes.json()).error.code).toBe("INTENT_MISMATCH");
+
+    // 2c. ChangeTrust for wrong/spoofed issuer rejected as INTENT_MISMATCH
+    const spoofedIssuer = Keypair.random().publicKey();
+    const spoofAcc = new Account(kp.publicKey(), "100");
+    const spoofTrustTx = new TransactionBuilder(spoofAcc, {
+      fee: "1000",
+      networkPassphrase: Networks.TESTNET,
+    })
+      .addOperation(Operation.changeTrust({ asset: new Asset("USDC", spoofedIssuer) }))
+      .setTimeout(180)
+      .build();
+    spoofTrustTx.sign(kp);
+    const spoofRes = await submitPost(
+      new NextRequest("http://localhost:3000/api/stellar/change-trust/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          signedXdr: spoofTrustTx.toXDR(),
+          expectedAddress: kp.publicKey(),
+          assetCode: "USDC",
+        }),
+      })
+    );
+    expect(spoofRes.status).toBe(400);
+    expect((await spoofRes.json()).error.code).toBe("INTENT_MISMATCH");
+
     // 3. Successful submit + independent verification + duplicate block
     const signedXdr = buildTx(kp, true);
     const txHash = Buffer.from(

@@ -6,10 +6,10 @@ import {
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
 import {
-  computeTxHashFromXdr,
+  HorizonOperationError,
   explorerContractUrl,
   explorerTxUrl,
-  extractTxSourceAccount,
+  inspectSorobanInvokeXdr,
 } from "@/lib/stellar/horizon";
 import { submitSignedEscrowTransaction } from "@/lib/trustless-work/escrow-service";
 import {
@@ -63,13 +63,14 @@ export async function POST(req: NextRequest) {
       return jsonError("NOT_FOUND", "Project not found.", 404);
     }
 
-    // Parse and validate XDR before calling Trustless Work upstream
-    let preflightTxHash: string;
-    let txMeta: { sourceAccount: string; hasSignatures: boolean };
+    // Parse and validate XDR operation + inner transaction intent before calling Trustless Work
+    let xdrInfo;
     try {
-      preflightTxHash = computeTxHashFromXdr(body.signedXdr);
-      txMeta = extractTxSourceAccount(body.signedXdr);
-    } catch {
+      xdrInfo = inspectSorobanInvokeXdr(body.signedXdr);
+    } catch (err) {
+      if (err instanceof HorizonOperationError) {
+        return jsonError(err.code, err.message, err.statusCode);
+      }
       return jsonError(
         "MALFORMED_XDR",
         "Signed Stellar transaction XDR is malformed or invalid for Testnet.",
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!txMeta.hasSignatures) {
+    if (!xdrInfo.hasSignatures) {
       return jsonError(
         "UNSIGNED_XDR",
         "Transaction XDR must be signed by a Stellar wallet before submission.",
@@ -85,11 +86,65 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (xdrInfo.opType !== "invokeHostFunction") {
+      return jsonError(
+        "INTENT_MISMATCH",
+        `Expected Soroban invokeHostFunction operation, received '${xdrInfo.opType}'.`,
+        400
+      );
+    }
+
+    if (xdrInfo.sourceAccount !== body.signerWallet) {
+      return jsonError(
+        "ROLE_MISMATCH",
+        `Signed transaction source (${xdrInfo.sourceAccount}) does not match declared signer (${body.signerWallet}).`,
+        403
+      );
+    }
+
+    // Verify signed XDR matches a server-prepared tx_intent_prepared for this project/action/signer
+    const { data: preparedIntent } = await ctx.supabase
+      .from("audit_events")
+      .select("id, milestone_id, details, created_at")
+      .eq("project_id", body.projectId)
+      .eq("event_type", "tx_intent_prepared")
+      .eq("tx_hash", xdrInfo.innerTxHash)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!preparedIntent) {
+      return jsonError(
+        "INTENT_MISMATCH",
+        "Signed XDR does not match any server-prepared Trustless Work transaction for this project.",
+        403
+      );
+    }
+
+    const intentDetails = (preparedIntent.details ?? {}) as {
+      action_type?: string;
+      signer_wallet?: string;
+      contract_id?: string | null;
+      amount?: number;
+    };
+
+    if (
+      intentDetails.action_type !== body.actionType ||
+      intentDetails.signer_wallet !== body.signerWallet ||
+      (preparedIntent.milestone_id ?? null) !== (body.milestoneId ?? null)
+    ) {
+      return jsonError(
+        "INTENT_MISMATCH",
+        "Signed XDR parameters do not match the server-authorized action, milestone, or signer.",
+        403
+      );
+    }
+
     // Duplicate guard BEFORE upstream submission
     const { data: existingTx } = await ctx.supabase
       .from("transaction_records")
       .select("id")
-      .eq("tx_hash", preflightTxHash)
+      .or(`tx_hash.eq.${xdrInfo.outerTxHash},tx_hash.eq.${xdrInfo.innerTxHash}`)
       .maybeSingle();
 
     if (existingTx) {
@@ -116,7 +171,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let authoritativeAmount: number | null = body.amount ?? null;
+    let authoritativeAmount: number | null =
+      typeof intentDetails.amount === "number" ? intentDetails.amount : null;
     let milestoneIndex: number | null = null;
 
     if (
@@ -125,7 +181,11 @@ export async function POST(req: NextRequest) {
       body.actionType === "release_milestone_funds"
     ) {
       if (!body.milestoneId) {
-        return jsonError("VALIDATION_ERROR", "milestoneId is required for milestone transactions.", 400);
+        return jsonError(
+          "VALIDATION_ERROR",
+          "milestoneId is required for milestone transactions.",
+          400
+        );
       }
 
       const expectedRoleWallet =
@@ -137,7 +197,7 @@ export async function POST(req: NextRequest) {
 
       if (
         body.signerWallet !== expectedRoleWallet ||
-        txMeta.sourceAccount !== expectedRoleWallet
+        xdrInfo.sourceAccount !== expectedRoleWallet
       ) {
         return jsonError(
           "ROLE_MISMATCH",
@@ -159,10 +219,18 @@ export async function POST(req: NextRequest) {
 
       if (body.actionType === "release_milestone_funds") {
         if (ms.status === "released") {
-          return jsonError("DUPLICATE_RELEASE", "Milestone funds have already been released.", 409);
+          return jsonError(
+            "DUPLICATE_RELEASE",
+            "Milestone funds have already been released.",
+            409
+          );
         }
         if (ms.status !== "approved") {
-          return jsonError("NOT_ELIGIBLE", "Milestone must be approved before release.", 400);
+          return jsonError(
+            "NOT_ELIGIBLE",
+            "Milestone must be approved before release.",
+            400
+          );
         }
         authoritativeAmount = Number(ms.amount);
       }
@@ -190,7 +258,7 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId ?? null,
         initiated_by: ctx.user.id,
-        signer_wallet: txMeta.sourceAccount,
+        signer_wallet: xdrInfo.sourceAccount,
         action_type: body.actionType,
         tx_hash: txHash,
         contract_id: contractId,
@@ -204,6 +272,9 @@ export async function POST(req: NextRequest) {
         chain_payload: {
           source: verification.source,
           contractId,
+          opType: xdrInfo.opType,
+          invokedContractId: xdrInfo.contractId,
+          functionName: xdrInfo.functionName,
           message: sendResponse.message,
         },
       })
@@ -212,7 +283,7 @@ export async function POST(req: NextRequest) {
 
     if (txErr) throw new Error(txErr.message);
 
-    // Only promote domain state after confirmed Trustless Work submission AND/OR on-chain verification
+    // Promote domain state after confirmed Trustless Work submission & on-chain verification
     if (body.actionType === "deploy_escrow" && contractId) {
       await ctx.supabase
         .from("projects")
@@ -226,7 +297,7 @@ export async function POST(req: NextRequest) {
       await ctx.supabase.from("audit_events").insert({
         project_id: body.projectId,
         actor_id: ctx.user.id,
-        actor_wallet: txMeta.sourceAccount,
+        actor_wallet: xdrInfo.sourceAccount,
         event_type: verification.verified
           ? "escrow_deployed_verified"
           : "escrow_deployment_submitted",
@@ -255,7 +326,7 @@ export async function POST(req: NextRequest) {
       await ctx.supabase.from("audit_events").insert({
         project_id: body.projectId,
         actor_id: ctx.user.id,
-        actor_wallet: txMeta.sourceAccount,
+        actor_wallet: xdrInfo.sourceAccount,
         event_type: verification.verified ? "funding_confirmed" : "funding_submitted",
         tx_hash: txHash,
         is_public: Boolean(project.is_public),
@@ -270,7 +341,7 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId,
         actor_id: ctx.user.id,
-        actor_wallet: txMeta.sourceAccount,
+        actor_wallet: xdrInfo.sourceAccount,
         event_type: "milestone_onchain_submitted",
         tx_hash: txHash,
         is_public: Boolean(project.is_public),
@@ -293,7 +364,7 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId,
         actor_id: ctx.user.id,
-        actor_wallet: txMeta.sourceAccount,
+        actor_wallet: xdrInfo.sourceAccount,
         event_type: verification.verified
           ? "milestone_onchain_approved"
           : "milestone_approval_submitted",
@@ -313,7 +384,6 @@ export async function POST(req: NextRequest) {
           })
           .eq("id", body.milestoneId);
 
-        // Check if all milestones in project are now released
         const { data: allMs } = await ctx.supabase
           .from("milestones")
           .select("status")
@@ -330,7 +400,7 @@ export async function POST(req: NextRequest) {
         project_id: body.projectId,
         milestone_id: body.milestoneId,
         actor_id: ctx.user.id,
-        actor_wallet: txMeta.sourceAccount,
+        actor_wallet: xdrInfo.sourceAccount,
         event_type: verification.verified ? "release_confirmed" : "release_submitted",
         tx_hash: txHash,
         is_public: Boolean(project.is_public),

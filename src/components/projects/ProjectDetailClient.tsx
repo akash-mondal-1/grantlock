@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -94,6 +94,45 @@ export function ProjectDetailClient({
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadNotes, setUploadNotes] = useState("");
   const [uploading, setUploading] = useState(false);
+
+  const reconciledRef = useRef<Set<string>>(new Set());
+
+  // Automatically reconcile any pending ('submitted') transactions on mount/refresh
+  useEffect(() => {
+    const pendingTxs = transactions.filter(
+      (tx) =>
+        tx.verification_status === "submitted" && !reconciledRef.current.has(tx.tx_hash)
+    );
+    if (pendingTxs.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      let anyVerified = false;
+      for (const tx of pendingTxs) {
+        reconciledRef.current.add(tx.tx_hash);
+        try {
+          const res = await fetch("/api/trustless-work/confirm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ projectId: project.id, txHash: tx.tx_hash }),
+          });
+          const json = await res.json();
+          if (res.ok && json.ok && json.data?.verification?.verified) {
+            anyVerified = true;
+          }
+        } catch {
+          // Non-fatal: manual Verify now button remains available
+        }
+      }
+      if (!cancelled && anyVerified) {
+        router.refresh();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [transactions, project.id, router]);
 
   async function handleRefreshTrustlessWork() {
     if (!project.escrow_contract_id) return;

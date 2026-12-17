@@ -4,9 +4,8 @@ import { handleApiError, jsonError, jsonOk } from "@/lib/security/api-response";
 import {
   HorizonOperationError,
   checkAccountTrustline,
-  computeTxHashFromXdr,
   explorerTxUrl,
-  extractTxSourceAccount,
+  inspectChangeTrustXdr,
   submitSignedXdrToHorizon,
 } from "@/lib/stellar/horizon";
 import {
@@ -37,13 +36,20 @@ function cleanupDedupMap(now: number) {
 export async function POST(req: NextRequest) {
   try {
     const { signedXdr, expectedAddress, assetCode } = submitSchema.parse(await req.json());
+    const asset = SUPPORTED_TESTNET_ASSETS[assetCode];
 
-    let txHash: string;
-    let txMeta: { sourceAccount: string; hasSignatures: boolean };
+    let inspected;
     try {
-      txHash = computeTxHashFromXdr(signedXdr);
-      txMeta = extractTxSourceAccount(signedXdr);
-    } catch {
+      inspected = inspectChangeTrustXdr(
+        signedXdr,
+        expectedAddress,
+        asset.code,
+        asset.issuer
+      );
+    } catch (err) {
+      if (err instanceof HorizonOperationError) {
+        return jsonError(err.code, err.message, err.statusCode);
+      }
       return jsonError(
         "MALFORMED_XDR",
         "Signed Stellar transaction XDR is malformed or invalid for Testnet.",
@@ -51,21 +57,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!txMeta.hasSignatures) {
-      return jsonError(
-        "UNSIGNED_XDR",
-        "Transaction must be signed in your wallet before submission.",
-        400
-      );
-    }
-
-    if (txMeta.sourceAccount !== expectedAddress) {
-      return jsonError(
-        "SIGNER_MISMATCH",
-        `Signed transaction source (${txMeta.sourceAccount}) does not match expected wallet (${expectedAddress}).`,
-        403
-      );
-    }
+    const txHash = inspected.outerTxHash;
 
     const now = Date.now();
     cleanupDedupMap(now);
@@ -80,7 +72,6 @@ export async function POST(req: NextRequest) {
 
     try {
       const submitted = await submitSignedXdrToHorizon(signedXdr);
-      const asset = SUPPORTED_TESTNET_ASSETS[assetCode];
       const trustlineStatus = await checkAccountTrustline(
         expectedAddress,
         asset.code,

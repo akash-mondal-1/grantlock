@@ -1,5 +1,6 @@
 import {
   Account,
+  Address,
   Asset,
   BASE_FEE,
   FeeBumpTransaction,
@@ -47,6 +48,150 @@ export function extractTxSourceAccount(
   return {
     sourceAccount: tx.source,
     hasSignatures: tx.signatures.length > 0,
+  };
+}
+
+export interface InspectedChangeTrustXdr {
+  outerTxHash: string;
+  innerTxHash: string;
+  sourceAccount: string;
+  assetCode: string;
+  assetIssuer: string;
+}
+
+export function inspectChangeTrustXdr(
+  signedXdr: string,
+  expectedAddress: string,
+  expectedAssetCode: string,
+  expectedAssetIssuer: string,
+  networkPassphrase = STELLAR_TESTNET_PASSPHRASE
+): InspectedChangeTrustXdr {
+  const parsed = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  const innerTx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+  const hasSignatures =
+    parsed instanceof FeeBumpTransaction
+      ? parsed.signatures.length > 0 || innerTx.signatures.length > 0
+      : parsed.signatures.length > 0;
+
+  if (!hasSignatures) {
+    throw new HorizonOperationError(
+      "UNSIGNED_XDR",
+      "Transaction must be signed in your wallet before submission.",
+      400
+    );
+  }
+
+  if (innerTx.source !== expectedAddress) {
+    throw new HorizonOperationError(
+      "SIGNER_MISMATCH",
+      `Signed transaction source (${innerTx.source}) does not match expected wallet (${expectedAddress}).`,
+      403
+    );
+  }
+
+  if (innerTx.operations.length !== 1) {
+    throw new HorizonOperationError(
+      "INTENT_MISMATCH",
+      "ChangeTrust transaction must contain exactly one ChangeTrust operation.",
+      400
+    );
+  }
+
+  const op = innerTx.operations[0];
+  if (op.type !== "changeTrust") {
+    throw new HorizonOperationError(
+      "INTENT_MISMATCH",
+      `Expected ChangeTrust operation, received '${op.type}'.`,
+      400
+    );
+  }
+
+  const line = op.line as Asset;
+  if (line.code !== expectedAssetCode || line.issuer !== expectedAssetIssuer) {
+    throw new HorizonOperationError(
+      "INTENT_MISMATCH",
+      `ChangeTrust asset (${line.code}:${line.issuer}) does not match expected ${expectedAssetCode}:${expectedAssetIssuer}.`,
+      400
+    );
+  }
+
+  if (op.source && op.source !== expectedAddress) {
+    throw new HorizonOperationError(
+      "SIGNER_MISMATCH",
+      "ChangeTrust operation source account does not match expected wallet.",
+      403
+    );
+  }
+
+  return {
+    outerTxHash: Buffer.from(parsed.hash()).toString("hex"),
+    innerTxHash: Buffer.from(innerTx.hash()).toString("hex"),
+    sourceAccount: innerTx.source,
+    assetCode: line.code,
+    assetIssuer: line.issuer,
+  };
+}
+
+export interface InspectedSorobanInvokeXdr {
+  outerTxHash: string;
+  innerTxHash: string;
+  sourceAccount: string;
+  hasSignatures: boolean;
+  opType: string;
+  contractId: string | null;
+  functionName: string | null;
+}
+
+export function inspectSorobanInvokeXdr(
+  signedXdr: string,
+  networkPassphrase = STELLAR_TESTNET_PASSPHRASE
+): InspectedSorobanInvokeXdr {
+  const parsed = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  const innerTx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+  const hasSignatures =
+    parsed instanceof FeeBumpTransaction
+      ? parsed.signatures.length > 0 || innerTx.signatures.length > 0
+      : parsed.signatures.length > 0;
+
+  if (innerTx.operations.length !== 1) {
+    throw new HorizonOperationError(
+      "INTENT_MISMATCH",
+      "Escrow transaction must contain exactly one Soroban operation.",
+      400
+    );
+  }
+
+  const op = innerTx.operations[0];
+  let contractId: string | null = null;
+  let functionName: string | null = null;
+
+  if (op.type === "invokeHostFunction") {
+    const fnObj = (op as { func?: { invokeContract?: { contractAddress?: () => unknown; functionName?: () => unknown } } }).func;
+    const invokeContract = fnObj?.invokeContract;
+    if (invokeContract) {
+      try {
+        const scAddr = invokeContract.contractAddress?.();
+        if (scAddr) {
+          contractId = Address.fromScAddress(scAddr as Parameters<typeof Address.fromScAddress>[0]).toString();
+        }
+        const fnName = invokeContract.functionName?.();
+        if (fnName) {
+          functionName = String(fnName);
+        }
+      } catch {
+        // Non-invokeContract host function (e.g. contract deploy)
+      }
+    }
+  }
+
+  return {
+    outerTxHash: Buffer.from(parsed.hash()).toString("hex"),
+    innerTxHash: Buffer.from(innerTx.hash()).toString("hex"),
+    sourceAccount: innerTx.source,
+    hasSignatures,
+    opType: op.type,
+    contractId,
+    functionName,
   };
 }
 

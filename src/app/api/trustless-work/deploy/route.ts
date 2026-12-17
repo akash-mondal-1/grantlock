@@ -5,6 +5,7 @@ import {
   assertOrgRole,
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
+import { computeTxHashFromXdr } from "@/lib/stellar/horizon";
 import { prepareDeployMultiReleaseEscrow } from "@/lib/trustless-work/escrow-service";
 import { stellarPublicKeySchema } from "@/lib/validation/schemas";
 import type { Milestone } from "@/types/grantlock";
@@ -78,18 +79,35 @@ export async function POST(req: NextRequest) {
     };
 
     const { unsignedTransaction } = await prepareDeployMultiReleaseEscrow(payload);
+    const preparedTxHash = computeTxHashFromXdr(unsignedTransaction);
 
-    await ctx.supabase.from("audit_events").insert({
-      project_id: projectId,
-      actor_id: ctx.user.id,
-      actor_wallet: signerWallet,
-      event_type: "escrow_deployment_requested",
-      is_public: false,
-      details: {
-        engagement_id: project.engagement_id,
-        asset_code: project.asset_code,
+    await ctx.supabase.from("audit_events").insert([
+      {
+        project_id: projectId,
+        actor_id: ctx.user.id,
+        actor_wallet: signerWallet,
+        event_type: "escrow_deployment_requested",
+        is_public: false,
+        details: {
+          engagement_id: project.engagement_id,
+          asset_code: project.asset_code,
+        },
       },
-    });
+      {
+        project_id: projectId,
+        actor_id: ctx.user.id,
+        actor_wallet: signerWallet,
+        event_type: "tx_intent_prepared",
+        tx_hash: preparedTxHash,
+        is_public: false,
+        details: {
+          action_type: "deploy_escrow",
+          signer_wallet: signerWallet,
+          contract_id: null,
+          amount: Number(project.goal_amount),
+        },
+      },
+    ]);
 
     return jsonOk({ unsignedTransaction, engagementId: project.engagement_id });
   } catch (error) {

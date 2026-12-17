@@ -5,6 +5,7 @@ import {
   assertOrgRole,
   requireAuthenticatedContext,
 } from "@/lib/security/auth-context";
+import { computeTxHashFromXdr } from "@/lib/stellar/horizon";
 import { prepareReleaseMilestoneFunds } from "@/lib/trustless-work/escrow-service";
 import { stellarPublicKeySchema } from "@/lib/validation/schemas";
 
@@ -79,20 +80,39 @@ export async function POST(req: NextRequest) {
       releaseSigner: body.releaseSignerWallet,
       milestoneIndex,
     });
+    const preparedTxHash = computeTxHashFromXdr(unsignedTransaction);
 
-    await ctx.supabase.from("audit_events").insert({
-      project_id: body.projectId,
-      milestone_id: body.milestoneId,
-      actor_id: ctx.user.id,
-      actor_wallet: body.releaseSignerWallet,
-      event_type: "release_requested",
-      is_public: false,
-      details: {
-        milestone_sequence: milestone.sequence,
-        amount: Number(milestone.amount),
-        asset_code: project.asset_code,
+    await ctx.supabase.from("audit_events").insert([
+      {
+        project_id: body.projectId,
+        milestone_id: body.milestoneId,
+        actor_id: ctx.user.id,
+        actor_wallet: body.releaseSignerWallet,
+        event_type: "release_requested",
+        is_public: false,
+        details: {
+          milestone_sequence: milestone.sequence,
+          amount: Number(milestone.amount),
+          asset_code: project.asset_code,
+        },
       },
-    });
+      {
+        project_id: body.projectId,
+        milestone_id: body.milestoneId,
+        actor_id: ctx.user.id,
+        actor_wallet: body.releaseSignerWallet,
+        event_type: "tx_intent_prepared",
+        tx_hash: preparedTxHash,
+        is_public: false,
+        details: {
+          action_type: "release_milestone_funds",
+          signer_wallet: body.releaseSignerWallet,
+          contract_id: project.escrow_contract_id,
+          milestone_index: Number(milestoneIndex),
+          amount: Number(milestone.amount),
+        },
+      },
+    ]);
 
     return jsonOk({ unsignedTransaction, milestoneIndex });
   } catch (error) {
