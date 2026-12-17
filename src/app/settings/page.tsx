@@ -2,6 +2,7 @@ import { CheckCircle2, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AuthPanel } from "@/components/auth/AuthPanel";
 import { AppShell } from "@/components/layout/AppShell";
 import { OrganisationSettingsForm } from "@/components/settings/OrganisationSettingsForm";
+import { SettingsWalletReadiness } from "@/components/wallet/SettingsWalletReadiness";
 import { getWorkspaceDashboardData } from "@/lib/data/workspace";
 import { getSupabasePublicEnv, getSupabaseServiceRoleKey } from "@/lib/supabase/config";
 
@@ -49,6 +50,10 @@ export default async function SettingsPage() {
             canEdit={data.membership?.role === "owner"}
           />
         )}
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft">
+          <SettingsWalletReadiness />
+        </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft">
           <div className="flex items-center gap-2">

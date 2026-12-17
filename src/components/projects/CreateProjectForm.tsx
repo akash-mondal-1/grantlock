@@ -13,6 +13,10 @@ import {
 } from "lucide-react";
 import { useWallet } from "@/components/wallet/WalletContext";
 import {
+  WalletReadiness,
+  type WalletReadinessData,
+} from "@/components/wallet/WalletReadiness";
+import {
   SUPPORTED_TESTNET_ASSETS,
   createProjectSchema,
   isValidStellarPublicKey,
@@ -59,6 +63,10 @@ export function CreateProjectForm({ authenticated }: { authenticated: boolean })
   const [step, setStep] = useState<"edit" | "review">("edit");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [providerReadiness, setProviderReadiness] = useState<WalletReadinessData | null>(
+    null
+  );
+  const [ngoReadiness, setNgoReadiness] = useState<WalletReadinessData | null>(null);
 
   const milestoneSum = useMemo(
     () => milestones.reduce((acc, m) => acc + (Number(m.amount) || 0), 0),
@@ -247,6 +255,46 @@ export function CreateProjectForm({ authenticated }: { authenticated: boolean })
                 {releaseSignerWallet}
               </p>
             </div>
+          </div>
+
+          <div className="mt-6">
+            <h3 className="text-sm font-bold text-ink">
+              Stellar Testnet Readiness Preview
+            </h3>
+            <p className="mt-1 text-xs text-muted">
+              Trustless Work requires the provider/receiver account to exist on Testnet and
+              enable {assetCode} before deploying the escrow contract.
+            </p>
+            <div className="mt-3 grid gap-4 lg:grid-cols-2">
+              <WalletReadiness
+                address={approverWallet || address}
+                label="NGO Approver / Funder Wallet"
+                assetCode={assetCode}
+                requiredAmount={parsedGoal}
+                compact
+                onStatusChange={setNgoReadiness}
+              />
+              <WalletReadiness
+                address={providerWallet}
+                label="Service Provider / Receiver Wallet"
+                assetCode={assetCode}
+                compact
+                onStatusChange={setProviderReadiness}
+              />
+            </div>
+            {providerReadiness && !providerReadiness.hasTrustline && (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                Note: The provider wallet has not enabled {assetCode} yet. You can still save
+                this project now and have the provider click <strong>Enable {assetCode}</strong>{" "}
+                before deploying the escrow.
+              </p>
+            )}
+            {ngoReadiness && !ngoReadiness.hasTrustline && (
+              <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                Note: Your NGO wallet does not have {assetCode} enabled yet — click{" "}
+                <strong>Enable {assetCode}</strong> above if connected.
+              </p>
+            )}
           </div>
 
           <div className="mt-6">
@@ -500,6 +548,38 @@ export function CreateProjectForm({ authenticated }: { authenticated: boolean })
               onChange={(e) => setPlatformFee(e.target.value)}
               className="tabular-nums mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
             />
+          </div>
+
+          {/* Live Horizon Readiness Check inside Role Mapping */}
+          <div className="grid gap-4 border-t border-slate-100 pt-4 lg:grid-cols-2">
+            <WalletReadiness
+              address={approverWallet || address}
+              label="NGO Wallet Readiness"
+              roleHint="Checks XLM balance & asset trustline for funding/approving"
+              assetCode={assetCode}
+              requiredAmount={parsedGoal > 0 ? parsedGoal : undefined}
+              compact
+              onStatusChange={setNgoReadiness}
+            />
+            {isValidStellarPublicKey(providerWallet) ? (
+              <WalletReadiness
+                address={providerWallet}
+                label="Provider / Receiver Readiness"
+                roleHint="Must exist on Testnet and enable asset before escrow deploy"
+                assetCode={assetCode}
+                compact
+                onStatusChange={setProviderReadiness}
+              />
+            ) : (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-muted">
+                <p className="font-semibold text-ink">Provider / Receiver Readiness</p>
+                <p className="mt-1">
+                  Enter a valid Stellar Testnet <span className="font-mono">G…</span>{" "}
+                  address above to inspect live Horizon balance and {assetCode} trustline
+                  readiness.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       </div>

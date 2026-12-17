@@ -1,4 +1,12 @@
-import { FeeBumpTransaction, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Asset,
+  BASE_FEE,
+  FeeBumpTransaction,
+  Networks,
+  Operation,
+  TransactionBuilder,
+} from "@stellar/stellar-sdk";
 
 export const STELLAR_TESTNET_PASSPHRASE = Networks.TESTNET;
 export const HORIZON_TESTNET_URL = "https://horizon-testnet.stellar.org";
@@ -175,8 +183,12 @@ export async function verifyTransactionOnChain(
 export interface AccountTrustlineStatus {
   accountExists: boolean;
   xlmBalance: string;
+  subentryCount: number;
+  minimumReserveXlm: string;
+  hasEnoughXlmForTrustline: boolean;
   hasTrustline: boolean;
   assetBalance: string;
+  explorerUrl: string;
   error?: string;
 }
 
@@ -185,6 +197,7 @@ export async function checkAccountTrustline(
   assetCode: string,
   assetIssuer: string
 ): Promise<AccountTrustlineStatus> {
+  const explorerUrl = explorerAccountUrl(address);
   try {
     const res = await fetch(`${HORIZON_TESTNET_URL}/accounts/${address}`, {
       headers: { Accept: "application/json" },
@@ -196,8 +209,12 @@ export async function checkAccountTrustline(
       return {
         accountExists: false,
         xlmBalance: "0",
+        subentryCount: 0,
+        minimumReserveXlm: "1.00",
+        hasEnoughXlmForTrustline: false,
         hasTrustline: false,
         assetBalance: "0",
+        explorerUrl,
         error: "Account is not funded on Stellar Testnet. Fund it via Friendbot first.",
       };
     }
@@ -206,13 +223,18 @@ export async function checkAccountTrustline(
       return {
         accountExists: false,
         xlmBalance: "0",
+        subentryCount: 0,
+        minimumReserveXlm: "1.00",
+        hasEnoughXlmForTrustline: false,
         hasTrustline: false,
         assetBalance: "0",
+        explorerUrl,
         error: `Horizon returned HTTP ${res.status}`,
       };
     }
 
     const account = (await res.json()) as {
+      subentry_count?: number;
       balances?: Array<{
         asset_type: string;
         asset_code?: string;
@@ -221,25 +243,255 @@ export async function checkAccountTrustline(
       }>;
     };
 
+    const subentryCount = typeof account.subentry_count === "number" ? account.subentry_count : 0;
+    const minReserveAfterTrustline = (2 + subentryCount + 1) * 0.5;
     const balances = account.balances ?? [];
     const native = balances.find((b) => b.asset_type === "native");
+    const xlmBalance = native?.balance ?? "0";
     const assetEntry = balances.find(
       (b) => b.asset_code === assetCode && b.asset_issuer === assetIssuer
     );
 
     return {
       accountExists: true,
-      xlmBalance: native?.balance ?? "0",
+      xlmBalance,
+      subentryCount,
+      minimumReserveXlm: ((2 + subentryCount) * 0.5).toFixed(2),
+      hasEnoughXlmForTrustline: Number(xlmBalance) >= minReserveAfterTrustline + 0.05,
       hasTrustline: Boolean(assetEntry),
       assetBalance: assetEntry?.balance ?? "0",
+      explorerUrl,
     };
   } catch (error) {
     return {
       accountExists: false,
       xlmBalance: "0",
+      subentryCount: 0,
+      minimumReserveXlm: "1.00",
+      hasEnoughXlmForTrustline: false,
       hasTrustline: false,
       assetBalance: "0",
+      explorerUrl,
       error: error instanceof Error ? error.message : "Failed to inspect Horizon account.",
     };
   }
+}
+
+export class HorizonOperationError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+
+  constructor(code: string, message: string, statusCode = 400) {
+    super(message);
+    this.name = "HorizonOperationError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+export async function buildChangeTrustUnsignedXdr(params: {
+  accountAddress: string;
+  assetCode: string;
+  assetIssuer: string;
+}): Promise<{
+  unsignedXdr: string;
+  txHashPreview: string;
+  xlmBalance: string;
+}> {
+  const { accountAddress, assetCode, assetIssuer } = params;
+
+  const res = await fetch(`${HORIZON_TESTNET_URL}/accounts/${accountAddress}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+
+  if (res.status === 404) {
+    throw new HorizonOperationError(
+      "ACCOUNT_NOT_FUNDED",
+      "Account does not exist on Stellar Testnet yet. Fund it with XLM via Stellar Lab Friendbot first.",
+      400
+    );
+  }
+
+  if (!res.ok) {
+    throw new HorizonOperationError(
+      "HORIZON_UNAVAILABLE",
+      `Failed to load Testnet account from Horizon (HTTP ${res.status}).`,
+      502
+    );
+  }
+
+  const accountJson = (await res.json()) as {
+    account_id: string;
+    sequence: string;
+    subentry_count?: number;
+    balances?: Array<{
+      asset_type: string;
+      asset_code?: string;
+      asset_issuer?: string;
+      balance: string;
+    }>;
+  };
+
+  const balances = accountJson.balances ?? [];
+  const existing = balances.find(
+    (b) => b.asset_code === assetCode && b.asset_issuer === assetIssuer
+  );
+  if (existing) {
+    throw new HorizonOperationError(
+      "TRUSTLINE_ALREADY_ENABLED",
+      `${assetCode} trustline is already enabled on this account.`,
+      409
+    );
+  }
+
+  const subentryCount =
+    typeof accountJson.subentry_count === "number" ? accountJson.subentry_count : 0;
+  const xlmBalance = balances.find((b) => b.asset_type === "native")?.balance ?? "0";
+  const requiredReserve = (2 + subentryCount + 1) * 0.5 + 0.05;
+  if (Number(xlmBalance) < requiredReserve) {
+    throw new HorizonOperationError(
+      "INSUFFICIENT_XLM_RESERVE",
+      `Insufficient XLM for Stellar trustline reserve. Available: ${Number(xlmBalance).toFixed(
+        2
+      )} XLM; need at least ${requiredReserve.toFixed(2)} XLM.`,
+      400
+    );
+  }
+
+  // Query recent base fee from Horizon ledger stats (fallback to BASE_FEE * 10 = 1000 stroops)
+  let fee = String(Number(BASE_FEE) * 10);
+  try {
+    const feeRes = await fetch(`${HORIZON_TESTNET_URL}/fee_stats`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (feeRes.ok) {
+      const feeJson = (await feeRes.json()) as {
+        fee_charged?: { mode?: string };
+      };
+      const modeFee = Number(feeJson.fee_charged?.mode);
+      if (Number.isFinite(modeFee) && modeFee >= Number(BASE_FEE)) {
+        fee = String(Math.max(modeFee, 1000));
+      }
+    }
+  } catch {
+    // Fallback to safe Testnet fee
+  }
+
+  const account = new Account(accountJson.account_id, accountJson.sequence);
+  const tx = new TransactionBuilder(account, {
+    fee,
+    networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+  })
+    .addOperation(
+      Operation.changeTrust({
+        asset: new Asset(assetCode, assetIssuer),
+      })
+    )
+    .setTimeout(180)
+    .build();
+
+  return {
+    unsignedXdr: tx.toXDR(),
+    txHashPreview: Buffer.from(tx.hash()).toString("hex"),
+    xlmBalance,
+  };
+}
+
+export async function submitSignedXdrToHorizon(signedXdr: string): Promise<{
+  txHash: string;
+  ledger: number | null;
+  verification: OnChainTxVerification;
+}> {
+  let txHash: string;
+  try {
+    txHash = computeTxHashFromXdr(signedXdr);
+  } catch {
+    throw new HorizonOperationError(
+      "MALFORMED_XDR",
+      "Signed transaction XDR is malformed or not built for Stellar Testnet.",
+      400
+    );
+  }
+
+  const res = await fetch(`${HORIZON_TESTNET_URL}/transactions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    },
+    body: new URLSearchParams({ tx: signedXdr }).toString(),
+    cache: "no-store",
+    signal: AbortSignal.timeout(25_000),
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as {
+    hash?: string;
+    successful?: boolean;
+    ledger?: number;
+    title?: string;
+    detail?: string;
+    extras?: {
+      result_codes?: {
+        transaction?: string;
+        operations?: string[];
+      };
+    };
+  };
+
+  if (!res.ok) {
+    const txCode = payload.extras?.result_codes?.transaction;
+    const opCodes = payload.extras?.result_codes?.operations?.join(", ");
+    if (txCode === "tx_bad_seq") {
+      throw new HorizonOperationError(
+        "STALE_SEQUENCE",
+        "Transaction sequence number was stale or already consumed. Please retry.",
+        409
+      );
+    }
+    if (opCodes?.includes("op_low_reserve") || txCode === "tx_insufficient_balance") {
+      throw new HorizonOperationError(
+        "INSUFFICIENT_XLM",
+        "Account lacks sufficient XLM reserve to add this trustline.",
+        400
+      );
+    }
+    if (txCode === "tx_bad_auth") {
+      throw new HorizonOperationError(
+        "BAD_SIGNATURE",
+        "Transaction signature did not match the source Stellar account.",
+        400
+      );
+    }
+    throw new HorizonOperationError(
+      "HORIZON_SUBMIT_FAILED",
+      payload.detail ||
+        payload.title ||
+        `Horizon rejected transaction (${txCode || `HTTP ${res.status}`}).`,
+      400
+    );
+  }
+
+  let verification = await verifyTransactionOnChain(payload.hash || txHash);
+  if (!verification.verified) {
+    await new Promise((r) => setTimeout(r, 1500));
+    verification = await verifyTransactionOnChain(payload.hash || txHash);
+  }
+
+  if (!verification.verified) {
+    throw new HorizonOperationError(
+      "VERIFICATION_PENDING",
+      verification.error || "Transaction submitted but not yet confirmed on Horizon.",
+      502
+    );
+  }
+
+  return {
+    txHash: payload.hash || txHash,
+    ledger: verification.ledger,
+    verification,
+  };
 }

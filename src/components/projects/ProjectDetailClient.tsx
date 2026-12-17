@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowUpRight,
   BadgeCheck,
   CheckCircle2,
@@ -21,6 +22,10 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { StatusBadge, milestoneTone, projectTone } from "@/components/ui/StatusBadge";
 import { useWallet } from "@/components/wallet/WalletContext";
+import {
+  WalletReadiness,
+  type WalletReadinessData,
+} from "@/components/wallet/WalletReadiness";
 import type {
   AuditEvent,
   EvidenceRecord,
@@ -72,16 +77,10 @@ export function ProjectDetailClient({
     txHash?: string;
   } | null>(null);
 
-  const [trustlineInfo, setTrustlineInfo] = useState<{
-    checked: boolean;
-    targetLabel: string;
-    accountExists: boolean;
-    hasTrustline: boolean;
-    xlmBalance: string;
-    assetBalance: string;
-    error?: string;
-  } | null>(null);
-  const [checkingTrustline, setCheckingTrustline] = useState(false);
+  const [funderReadiness, setFunderReadiness] = useState<WalletReadinessData | null>(null);
+  const [providerReadiness, setProviderReadiness] = useState<WalletReadinessData | null>(
+    null
+  );
 
   const [twLiveState, setTwLiveState] = useState<{
     loading: boolean;
@@ -95,39 +94,6 @@ export function ProjectDetailClient({
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadNotes, setUploadNotes] = useState("");
   const [uploading, setUploading] = useState(false);
-
-  async function handleCheckTrustline(targetAddress?: string, targetLabel = "Connected wallet") {
-    const addr = targetAddress ?? address;
-    if (!addr) {
-      openModal();
-      return;
-    }
-    setCheckingTrustline(true);
-    try {
-      const res = await fetch(
-        `/api/stellar/trustline?address=${encodeURIComponent(addr)}&asset=${encodeURIComponent(
-          project.asset_code
-        )}`
-      );
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error?.message || "Failed to check Stellar trustline.");
-      }
-      setTrustlineInfo({ checked: true, targetLabel, ...json.data });
-    } catch (err) {
-      setTrustlineInfo({
-        checked: true,
-        targetLabel,
-        accountExists: false,
-        hasTrustline: false,
-        xlmBalance: "0",
-        assetBalance: "0",
-        error: err instanceof Error ? err.message : "Trustline lookup failed.",
-      });
-    } finally {
-      setCheckingTrustline(false);
-    }
-  }
 
   async function handleRefreshTrustlessWork() {
     if (!project.escrow_contract_id) return;
@@ -531,7 +497,7 @@ export function ProjectDetailClient({
           </div>
 
           {!project.escrow_contract_id ? (
-            <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+            <div className="mt-4 space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
               <p className="text-xs leading-5 text-slate-700">
                 Ready to deploy a multi-release Soroban escrow for{" "}
                 <strong>
@@ -539,11 +505,24 @@ export function ProjectDetailClient({
                 </strong>{" "}
                 across <strong>{milestones.length} milestones</strong>.
               </p>
+              {providerReadiness && !providerReadiness.hasTrustline && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <span>
+                    Provider/receiver wallet has not enabled {project.asset_code} yet.
+                    Trustless Work requires the receiver trustline before deployment.
+                  </span>
+                </div>
+              )}
               <button
                 type="button"
-                disabled={txBusy || userRole !== "owner"}
+                disabled={
+                  txBusy ||
+                  userRole !== "owner" ||
+                  Boolean(providerReadiness && !providerReadiness.hasTrustline)
+                }
                 onClick={() => setConfirmState({ kind: "deploy" })}
-                className="mt-3 inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-brand-hover disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Rocket size={14} />
                 Deploy escrow on Stellar Testnet
@@ -614,69 +593,16 @@ export function ProjectDetailClient({
 
         {/* Fund Escrow */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-soft">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-ink">2. Fund Escrow Contract</h3>
-              <p className="mt-1 text-xs text-muted">
-                Verify {project.asset_code} trustlines on Stellar Testnet (required for both
-                receiver at deploy and funder at deposit).
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void handleCheckTrustline(undefined, "Connected wallet")}
-                disabled={checkingTrustline}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                {checkingTrustline && <LoaderCircle size={12} className="animate-spin" />}
-                Check my trustline
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleCheckTrustline(project.provider_wallet, "Provider / receiver")
-                }
-                disabled={checkingTrustline}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Check provider
-              </button>
-            </div>
+          <div>
+            <h3 className="text-base font-bold text-ink">2. Fund Escrow Contract</h3>
+            <p className="mt-1 text-xs text-muted">
+              Verify {project.asset_code} trustline & balance via Horizon Testnet, then
+              deposit escrow funds.
+            </p>
           </div>
 
-          {trustlineInfo?.checked && (
-            <div
-              className={`mt-4 rounded-xl border p-3.5 text-xs ${
-                trustlineInfo.hasTrustline
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                  : "border-amber-200 bg-amber-50 text-amber-900"
-              }`}
-            >
-              {trustlineInfo.error ? (
-                <p>
-                  <strong>{trustlineInfo.targetLabel}:</strong> {trustlineInfo.error}
-                </p>
-              ) : (
-                <div className="space-y-1">
-                  <p className="font-semibold">
-                    {trustlineInfo.targetLabel}:{" "}
-                    {trustlineInfo.hasTrustline
-                      ? `${project.asset_code} trustline active`
-                      : `Missing ${project.asset_code} trustline`}
-                  </p>
-                  <p>
-                    XLM balance: {Number(trustlineInfo.xlmBalance).toFixed(2)} XLM ·{" "}
-                    {project.asset_code} balance:{" "}
-                    {Number(trustlineInfo.assetBalance).toFixed(2)} {project.asset_code}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
           <div className="mt-4 flex flex-wrap items-end gap-3">
-            <div className="flex-1 min-w-[160px]">
+            <div className="min-w-[160px] flex-1">
               <label className="block text-xs font-semibold text-slate-700">
                 Funding Amount ({project.asset_code})
               </label>
@@ -691,11 +617,20 @@ export function ProjectDetailClient({
             </div>
             <button
               type="button"
-              disabled={!project.escrow_contract_id || txBusy || Number(fundAmount) <= 0}
+              disabled={
+                !project.escrow_contract_id ||
+                txBusy ||
+                Number(fundAmount) <= 0 ||
+                Boolean(
+                  funderReadiness &&
+                    (!funderReadiness.hasTrustline ||
+                      Number(funderReadiness.assetBalance) < Number(fundAmount))
+                )
+              }
               onClick={() =>
                 setConfirmState({ kind: "fund", amount: Number(fundAmount) })
               }
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CircleDollarSign size={15} />
               Fund escrow
@@ -706,7 +641,37 @@ export function ProjectDetailClient({
               Deploy the escrow contract in Step 1 before funding.
             </p>
           )}
+          {funderReadiness &&
+            funderReadiness.accountExists &&
+            (!funderReadiness.hasTrustline ||
+              Number(funderReadiness.assetBalance) < Number(fundAmount)) && (
+              <p className="mt-2 text-[11px] font-semibold text-amber-800">
+                {!funderReadiness.hasTrustline
+                  ? `Enable ${project.asset_code} on your connected wallet below before funding.`
+                  : `Connected wallet balance (${Number(funderReadiness.assetBalance).toFixed(
+                      2
+                    )} ${project.asset_code}) is below ${fundAmount} ${project.asset_code}. Use Get Testnet ${project.asset_code} below.`}
+              </p>
+            )}
         </div>
+      </section>
+
+      {/* Live Stellar Wallet Readiness Panels */}
+      <section className="grid gap-6 lg:grid-cols-2">
+        <WalletReadiness
+          label="Connected Wallet Readiness (Funder / Signer)"
+          roleHint="Used to sign escrow deployment, funding, approval, or release"
+          assetCode={project.asset_code === "EURC" ? "EURC" : "USDC"}
+          requiredAmount={Number(fundAmount) || Number(project.goal_amount)}
+          onStatusChange={setFunderReadiness}
+        />
+        <WalletReadiness
+          address={project.provider_wallet}
+          label="Service Provider / Receiver Readiness"
+          roleHint="Provider wallet can connect and click Enable USDC here before deploy"
+          assetCode={project.asset_code === "EURC" ? "EURC" : "USDC"}
+          onStatusChange={setProviderReadiness}
+        />
       </section>
 
       {/* Milestones List */}
