@@ -52,7 +52,6 @@ export const approveMilestoneSchema = z.object({
   contractId: sorobanContractIdSchema,
   milestoneIndex: z.string().regex(/^\d+$/, "milestoneIndex must be a non-negative integer string."),
   approver: stellarPublicKeySchema,
-  newEvidence: z.string().trim().max(500).optional(),
 });
 
 export const releaseMilestoneSchema = z.object({

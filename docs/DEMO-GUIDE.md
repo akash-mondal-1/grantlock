@@ -38,3 +38,10 @@
    - Confirm the ledger number and **verified** badge appear only after Horizon Testnet confirms inclusion, and click the **Stellar Expert** link.
 10. **Open the public transparency page (`/transparency/[id]`, 10s)**
     - Share `/transparency/[id]`: judges immediately see what was promised, funded, approved, and paid—distinguishing GrantLock DB state, Trustless Work live contract balance, and Horizon-verified transactions, while private evidence files remain locked.
+
+---
+
+## Verified Reference Walkthrough (Simulated Testnet Demo)
+- **Project Transparency Route:** `/transparency/05235d4f-0886-4c47-bf7b-7dcad3bff149` (`GL-DEMO-MXRRE4EY`, `5 USDC` across 2 milestones)
+- **Verified Escrow Contract:** [`CBHMD2P7TRRUB6YQ64AN23A5AS27XWQJF3BQT22BNRYFUW5FSMPB77P5`](https://stellar.expert/explorer/testnet/contract/CBHMD2P7TRRUB6YQ64AN23A5AS27XWQJF3BQT22BNRYFUW5FSMPB77P5) (`0 USDC` remaining after 100% release)
+- **Full Ledger & Hash Proof:** See [VERIFICATION-REPORT.md](./VERIFICATION-REPORT.md) for all 8 Stellar Testnet transaction hashes (`#6361389`–`#6361989`), private evidence SHA-256 digests, and provider balance changes.

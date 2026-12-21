@@ -1008,7 +1008,7 @@ export function ProjectDetailClient({
                     <p className="font-semibold capitalize text-ink">
                       {ev.event_type.replaceAll("_", " ")}
                     </p>
-                    <p className="text-[11px] text-muted">
+                    <p className="text-[11px] text-muted" suppressHydrationWarning>
                       {new Date(ev.created_at).toLocaleString()}
                     </p>
                   </div>

@@ -83,7 +83,6 @@ export async function POST(req: NextRequest) {
       contractId: project.escrow_contract_id,
       milestoneIndex,
       approver: body.approverWallet,
-      newEvidence: `sha256:${milestone.evidence_hash}`,
     });
     const preparedTxHash = computeTxHashFromXdr(unsignedTransaction);
 

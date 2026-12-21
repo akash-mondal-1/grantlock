@@ -110,6 +110,17 @@ npm run build
 - [Integration Decisions](./docs/INTEGRATION-DECISIONS.md)
 - [Security Architecture](./docs/SECURITY.md)
 - [3-Minute Judge Demo Guide](./docs/DEMO-GUIDE.md)
+- [Live Stellar Testnet Verification Report](./docs/VERIFICATION-REPORT.md)
+
+## Verified Live Testnet Proof (December 21, 2026)
+Full 2-milestone Multi-Release escrow lifecycle executed end-to-end on Stellar Testnet (`Rural Education Support — Testnet Demonstration`, project `05235d4f-0886-4c47-bf7b-7dcad3bff149`, simulated demonstration data):
+- **Escrow Contract:** [`CBHMD2P7TRRUB6YQ64AN23A5AS27XWQJF3BQT22BNRYFUW5FSMPB77P5`](https://stellar.expert/explorer/testnet/contract/CBHMD2P7TRRUB6YQ64AN23A5AS27XWQJF3BQT22BNRYFUW5FSMPB77P5) (final balance `0 USDC`, `inconsistencyFound: false`)
+- **Deploy (`#6361389`):** [`81d30f38…faec9191`](https://stellar.expert/explorer/testnet/tx/81d30f386b3a0922a61be17271a1832eefd1406b4800f7cebb5e76a0faec9191)
+- **Fund `5 USDC` (`#6361490`):** [`57828247…3c709149`](https://stellar.expert/explorer/testnet/tx/578282479ada53c9beea9f1c83d05c3a12d3d542c8a5cc253054533b3c709149)
+- **M1 Release `2 USDC` (`#6361808`):** [`44fc26c7…e18589d5`](https://stellar.expert/explorer/testnet/tx/44fc26c7bca38114c0a45b19294b4165db2743ee0b24f1aab563a904e18589d5) (`+1.994 USDC` net to provider)
+- **M2 Release `3 USDC` (`#6361989`):** [`1d51cf0c…4eafb707`](https://stellar.expert/explorer/testnet/tx/1d51cf0c0a50fa6fdc3b5eb17fdadb9eec97615ba0889697feb52b924eafb707) (`+2.991 USDC` net to provider)
+
+See [docs/VERIFICATION-REPORT.md](./docs/VERIFICATION-REPORT.md) for all 8 ledger-verified transactions, SHA-256 evidence digests, and wallet balance deltas.
 
 ## Known Limitations
 - Targets **Stellar Testnet** only (`USDC` and `EURC` verified Testnet assets).

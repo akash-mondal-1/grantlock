@@ -164,7 +164,7 @@ export function MilestoneReviewClient({
                     {Number(m.amount).toLocaleString()} {project.asset_code}
                   </p>
                   {m.submitted_at && (
-                    <p className="text-[11px] text-muted">
+                    <p className="text-[11px] text-muted" suppressHydrationWarning>
                       Submitted {new Date(m.submitted_at).toLocaleString()}
                     </p>
                   )}
@@ -200,7 +200,7 @@ export function MilestoneReviewClient({
                             value={item.sha256_hash}
                             label={item.sha256_hash.slice(0, 20) + "…"}
                           />
-                          <span className="text-[11px] text-muted">
+                          <span className="text-[11px] text-muted" suppressHydrationWarning>
                             Uploaded {new Date(item.created_at).toLocaleString()}
                           </span>
                         </div>

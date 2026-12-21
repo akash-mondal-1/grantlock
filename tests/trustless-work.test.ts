@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { Keypair, Networks, TransactionBuilder, Asset, Operation } from "@stellar/stellar-sdk";
+import { Keypair, Networks, StrKey, TransactionBuilder, Asset, Operation } from "@stellar/stellar-sdk";
 import { TrustlessWorkClient } from "@/lib/trustless-work/client";
 import { TrustlessWorkError } from "@/lib/trustless-work/errors";
+import { approveMilestoneSchema } from "@/lib/trustless-work/schemas";
 import { computeTxHashFromXdr } from "@/lib/stellar/horizon";
 
 describe("TrustlessWorkClient server guardrails", () => {
@@ -94,5 +95,23 @@ describe("TrustlessWorkClient server guardrails", () => {
     const hash = computeTxHashFromXdr(tx.toXDR());
     expect(hash).toMatch(/^[a-f0-9]{64}$/);
     expect(hash).toBe(Buffer.from(tx.hash()).toString("hex"));
+  });
+
+  it("strips unsupported fields like newEvidence from approveMilestoneSchema per Swagger", () => {
+    const contractId = StrKey.encodeContract(Buffer.alloc(32, 7));
+    const approver = Keypair.random().publicKey();
+    const parsed = approveMilestoneSchema.parse({
+      contractId,
+      milestoneIndex: "0",
+      approver,
+      newEvidence: "sha256:abc123",
+    } as Record<string, unknown>);
+
+    expect(parsed).toEqual({
+      contractId,
+      milestoneIndex: "0",
+      approver,
+    });
+    expect("newEvidence" in parsed).toBe(false);
   });
 });

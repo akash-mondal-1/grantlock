@@ -48,7 +48,6 @@ export interface ApproveMilestonePayload {
   contractId: string;
   milestoneIndex: string;
   approver: string;
-  newEvidence?: string;
 }
 
 export interface ReleaseMilestoneFundsPayload {

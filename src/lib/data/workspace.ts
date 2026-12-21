@@ -333,15 +333,15 @@ export async function getPublicTransparencyProject(
     created_at: string;
   }>;
 
-  // Independently verify up to the latest 6 transactions on Stellar Testnet Horizon
+  // Independently verify up to the latest 12 transactions on Stellar Testnet Horizon
   const verifiedList = await Promise.all(
-    txRows.slice(0, 6).map(async (tx) => ({
+    txRows.slice(0, 12).map(async (tx) => ({
       ...tx,
       liveVerification: await verifyTransactionOnChain(tx.tx_hash),
     }))
   );
 
-  const restTx = txRows.slice(6).map((tx) => ({
+  const restTx = txRows.slice(12).map((tx) => ({
     ...tx,
     liveVerification: null,
   }));
